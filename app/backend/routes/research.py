@@ -26,6 +26,7 @@ from app.backend.database import get_db
 from app.backend.database.models import User
 from app.backend.rate_limit import heavy_limit, rate_limited
 from app.backend.services.api_key_service import ApiKeyError, ApiKeyService
+from app.backend.services.ai_report_strategy import strategy_text
 from app.backend.services.report_strategy_draft import eligible_report_ids
 from app.backend.models.research_schemas import (
     AnalyzeReportDetail,
@@ -157,8 +158,14 @@ def list_reports(
         limit=limit,
     )
     eligible = eligible_report_ids(db, rows, current_user.id)
-    return [ResearchReportSummary.model_validate(row).model_copy(update={"can_draft_strategy": row.id in eligible})
-            for row in rows]
+    ai_reports = [row for row in rows if strategy_text(row)]
+    ai_eligible = {row.id for row in ai_reports}
+    ai_scanner = eligible_report_ids(db, ai_reports, current_user.id, require_rules=False)
+    return [ResearchReportSummary.model_validate(row).model_copy(update={
+                "can_draft_strategy": row.id in eligible,
+                "can_ai_draft_strategy": row.id in ai_eligible,
+                "can_ai_draft_scanner": row.id in ai_scanner,
+            }) for row in rows]
 
 
 @router.get("/reports/{report_id}", response_model=ResearchReportDetail)
@@ -283,7 +290,7 @@ def _to_analyze_request(req: AnalyzeRunRequest) -> AnalyzeRequest:
     )
 
 
-def _report_to_detail(row, *, report_dict, can_draft_strategy=False) -> AnalyzeReportDetail:
+def _report_to_detail(row, *, report_dict, can_draft_strategy=False, can_ai_draft_scanner=False) -> AnalyzeReportDetail:
     """Compose AnalyzeReportDetail from a DB row + the in-memory
     AnalyzeReport dict. report_dict is the live result from run_sop
     (with SectionPayload objects), not the DB JSON."""
@@ -330,6 +337,8 @@ def _report_to_detail(row, *, report_dict, can_draft_strategy=False) -> AnalyzeR
 
     return AnalyzeReportDetail(
         can_draft_strategy=can_draft_strategy,
+        can_ai_draft_strategy=bool(strategy_text(row)),
+        can_ai_draft_scanner=can_ai_draft_scanner,
         id=row.id,
         ticker=row.ticker,
         scan_date=row.scan_date,
@@ -440,7 +449,9 @@ def trigger_analyze(
         logger.exception("re-render with report_id failed (keeping initial HTML): %s", e)
 
     eligible = eligible_report_ids(db, [row], current_user.id)
-    return _report_to_detail(row, report_dict=report, can_draft_strategy=row.id in eligible)
+    ai_scanner = bool(strategy_text(row)) and bool(eligible_report_ids(db, [row], current_user.id, require_rules=False))
+    return _report_to_detail(row, report_dict=report, can_draft_strategy=row.id in eligible,
+                             can_ai_draft_scanner=ai_scanner)
 
 
 # ---------------------------------------------------------------------------

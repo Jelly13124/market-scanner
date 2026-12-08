@@ -39,6 +39,7 @@ export function AnalyzeRunsSidebar() {
   }, [anyRunning]);
 
   const hasFinished = runs.some((r) => r.status !== 'running');
+  const viewedReport = runs.find(r => r.reportId === viewId)?.detail;
 
   return (
     <aside className="w-56 shrink-0 border-l bg-background flex flex-col h-full">
@@ -128,7 +129,7 @@ export function AnalyzeRunsSidebar() {
 
       <ReportViewerModal
         reportId={viewId}
-        canDraft={runs.find(r => r.reportId === viewId)?.detail?.can_draft_strategy}
+        canDraft={viewedReport?.can_draft_strategy} canAIDraft={viewedReport?.can_ai_draft_strategy} canUseScanner={viewedReport?.can_ai_draft_scanner}
         open={viewId != null}
         onOpenChange={(o) => {
           if (!o) setViewId(null);

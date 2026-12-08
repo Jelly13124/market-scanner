@@ -16,6 +16,7 @@ import { defaultDailyGroup, editableDailyGroup, type DailyRuleGroup } from '@/ty
 import { BacktestHistory } from '../lab/backtest-history';
 import { BacktestResult } from '../lab/backtest-result';
 import { BacktestRunner } from '../lab/backtest-runner';
+import { ReportDraftEvidence } from '../lab/report-draft-evidence';
 
 export function BacktestPanel({strategyId: id}: {strategyId?: number}) {
   const { t } = useTranslation();
@@ -32,7 +33,10 @@ export function BacktestPanel({strategyId: id}: {strategyId?: number}) {
     try {
       const loaded = await strategyService.get(id);
       setStrategy(loaded);
-      setDirty(!loaded.spec_json.backtest_config.start_date || !loaded.spec_json.backtest_config.end_date);
+      const spec = loaded.spec_json;
+      const notes = spec.report_proposal;
+      setDirty(!spec.backtest_config.start_date || !spec.backtest_config.end_date ||
+        !spec.entry.signals.length || !!(notes?.unresolved.length && !notes.acknowledged));
     }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
@@ -60,12 +64,15 @@ function BacktestSetup({ strategy, onSaved, onDirty }: { strategy: StrategyRespo
   const { t } = useTranslation();
   const spec = strategy.spec_json;
   const fromReport = strategy.source_report_id != null;
+  const proposal = spec.report_proposal;
+  const needsAcknowledgment = !!(proposal?.unresolved.length && !proposal.acknowledged);
+  const [acknowledged, setAcknowledged] = useState(false);
   const [lists, setLists] = useState<UserWatchlist[]>([]);
   const [universe, setUniverse] = useState(spec.universe.kind === 'watchlist' ? `watchlist:${spec.universe.watchlist_id}` : spec.universe.kind);
   const first = spec.entry.signals[0];
   const savedDaily = editableDailyGroup(spec.entry) ? spec.entry : null;
-  const [dailyGroup, setDailyGroup] = useState(savedDaily ?? defaultDailyGroup());
-  const [rule, setRule] = useState(savedDaily ? 'daily' : spec.entry.signals.length === 1 && ['ma_cross', 'rsi'].includes(String(first?.type)) ? String(first.type) : 'custom');
+  const [dailyGroup, setDailyGroup] = useState(savedDaily ?? (proposal ? {combiner: spec.entry.combiner, signals: []} : defaultDailyGroup()));
+  const [rule, setRule] = useState(savedDaily || !spec.entry.signals.length ? 'daily' : spec.entry.signals.length === 1 && ['ma_cross', 'rsi'].includes(String(first?.type)) ? String(first.type) : 'custom');
   const [fast, setFast] = useState(String(first?.fast ?? 20));
   const [slow, setSlow] = useState(String(first?.slow ?? 50));
   const [level, setLevel] = useState(String(first?.level ?? 30));
@@ -106,7 +113,9 @@ function BacktestSetup({ strategy, onSaved, onDirty }: { strategy: StrategyRespo
         backtest_config: { ...spec.backtest_config,
           ...(fromReport ? {max_concurrent_positions: Number(maxPositions)} : {}), start_date: start, end_date: end, starting_capital_usd: Number(cash), commission_bps: Number(commission), slippage_bps: Number(slippage) },
       };
-      await strategyService.update(strategy.id, { spec_json: next, expected_version: strategy.version }); await onSaved();
+      await strategyService.update(strategy.id, { spec_json: next, expected_version: strategy.version,
+        ...(needsAcknowledgment ? {acknowledge_report_gaps: acknowledged} : {}) });
+      await onSaved();
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -114,7 +123,8 @@ function BacktestSetup({ strategy, onSaved, onDirty }: { strategy: StrategyRespo
     <label className="text-xs space-y-1" key={key}><span className="block">{t(`backtest.${key}`)}</span><Input aria-label={t(`backtest.${key}`)} type={type} value={value} min={min} max={max} step={type === 'number' ? (['fast', 'slow', 'maxPositions'].includes(key) ? '1' : 'any') : undefined} required={required} onChange={(e) => set(e.target.value)} /></label>;
   return <form onSubmit={save} onChange={onDirty} className="border rounded p-4 space-y-3">
     <h3 className="font-medium">{strategy.name}</h3>
-    {strategy.source_report_id != null && <p className="text-sm">{t('draft.source', {report: strategy.source_report_id, signal: strategy.source_scan_result_id})}</p>}
+    {strategy.source_report_id != null && <p className="text-sm">{t(strategy.source_scan_result_id == null ? 'draft.reportSource' : 'draft.source', {report: strategy.source_report_id, signal: strategy.source_scan_result_id})}</p>}
+    {proposal && <ReportDraftEvidence notes={proposal} />}
     <p className="text-xs text-muted-foreground">{t('backtest.saveHint')}</p>
     <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
       <label className="text-xs space-y-1"><span className="block">{t('backtest.universe')}</span><select aria-label={t('backtest.universe')} className="w-full border rounded h-9 bg-background px-2" disabled={spec.universe.kind === 'snapshot'} value={universe} onChange={(e) => setUniverse(e.target.value)}>
@@ -125,7 +135,7 @@ function BacktestSetup({ strategy, onSaved, onDirty }: { strategy: StrategyRespo
       <label className="text-xs space-y-1"><span className="block">{t('backtest.rule')}</span><select aria-label={t('backtest.rule')} className="w-full border rounded h-9 bg-background px-2" value={rule} onChange={(e) => setRule(e.target.value)}>{!fromReport && <><option value="ma_cross">{t('backtest.maRule')}</option><option value="rsi">{t('backtest.rsiRule')}</option></>}<option value="daily">{t('dailyRules.title')}</option><option value="custom">{t('backtest.keepAdvanced')}</option></select></label>
       {rule === 'daily' && <div className="col-span-full space-y-2">
         {!fromReport && <ScannerRulePicker onSelect={setDailyGroup} />}
-        <DailyRuleEditor group={dailyGroup} onChange={setDailyGroup} />
+        <DailyRuleEditor group={dailyGroup} onChange={setDailyGroup} blankNewRules={needsAcknowledgment} />
       </div>}
       {rule === 'ma_cross' && <>{field('fast', fast, setFast, 'number', '2', '500')}{field('slow', slow, setSlow, 'number', '2', '500')}</>}
       {rule === 'rsi' && field('rsiLevel', level, setLevel, 'number', '0', '100')}
@@ -137,7 +147,12 @@ function BacktestSetup({ strategy, onSaved, onDirty }: { strategy: StrategyRespo
       {field('commission', commission, setCommission, 'number', '0', '100')}{field('slippage', slippage, setSlippage, 'number', '0', '100')}{field('stop', stop, setStop, 'number', '0.01', '100', pctStopIndex >= 0 && spec.exit.length === 1)}
     </div>
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-    <Button type="submit" disabled={busy || (rule === 'daily' && dailyGroup.signals.length === 0)}>{t('backtest.save')}</Button>
+    {needsAcknowledgment && <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />
+      {t('draft.acknowledge')}
+    </label>}
+    <Button type="submit" disabled={busy || (needsAcknowledgment && !acknowledged) ||
+      (rule === 'daily' && dailyGroup.signals.length === 0)}>{t('backtest.save')}</Button>
     <p className="text-xs text-muted-foreground">{t('backtest.dataHint')}</p>
   </form>;
 }

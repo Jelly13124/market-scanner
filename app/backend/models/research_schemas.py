@@ -69,6 +69,8 @@ class ResearchReportSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     can_draft_strategy: bool = False
+    can_ai_draft_strategy: bool = False
+    can_ai_draft_scanner: bool = False
     id: int
     ticker: str
     scan_date: str
@@ -233,6 +235,8 @@ class AnalyzeReportDetail(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     can_draft_strategy: bool = False
+    can_ai_draft_strategy: bool = False
+    can_ai_draft_scanner: bool = False
     id: int
     ticker: str
     scan_date: str

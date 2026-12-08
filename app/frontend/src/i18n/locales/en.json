@@ -784,6 +784,17 @@
     }
   },
   "draft": {
+    "createAI": "Generate AI strategy draft",
+    "generating": "Generating draft…",
+    "aiScope": "AI draft universe",
+    "aiTicker": "Report ticker only",
+    "aiScanner": "Frozen Scanner universe",
+    "reportSource": "Analyze report #{{report}}",
+    "aiEvidence": "Original AI proposal and report excerpts",
+    "defaultStop": "The initial 5% stop loss is a simulation default. Review it in the settings below.",
+    "unresolved": "Conditions requiring review",
+    "acknowledge": "I reviewed the unresolved conditions",
+    "aiEngine": "This historical simulation uses whole shares and next-open fills. Review the frozen universe and the simulation settings.",
     "create": "Create strategy draft",
     "review": "Review backtest",
     "confirm": "Confirm and run backtest",

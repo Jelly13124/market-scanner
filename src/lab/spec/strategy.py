@@ -87,6 +87,18 @@ class BacktestConfig(BaseModel):
     full_position_policy: Literal["skip", "replace_weakest"] = "skip"
 
 
+class ReportRuleEvidence(BaseModel):
+    rule: str
+    quote: str
+
+
+class ReportDraftNotes(BaseModel):
+    evidence: list[ReportRuleEvidence]
+    unresolved: list[str]
+    acknowledged: bool = False
+    default_stop_loss: bool = False
+
+
 class StrategySpec(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
@@ -96,3 +108,4 @@ class StrategySpec(BaseModel):
     filters: list[FilterSpec] = Field(default_factory=list, max_length=5)
     sizing: SizingSpec
     backtest_config: BacktestConfig = Field(default_factory=BacktestConfig)
+    report_proposal: ReportDraftNotes | None = None

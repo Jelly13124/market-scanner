@@ -19,11 +19,13 @@ import { CreateStrategyDraft } from './create-strategy-draft';
 interface ReportViewerModalProps {
   reportId: number | null;
   canDraft?: boolean;
+  canAIDraft?: boolean;
+  canUseScanner?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ReportViewerModal({ reportId, open, onOpenChange, canDraft }: ReportViewerModalProps) {
+export function ReportViewerModal({ reportId, open, onOpenChange, canDraft, canAIDraft, canUseScanner }: ReportViewerModalProps) {
   const { t } = useTranslation();
   // Fetch the report HTML with auth (via the global fetch interceptor) and
   // render it from a blob URL — an iframe navigation wouldn't carry the token.
@@ -36,7 +38,8 @@ export function ReportViewerModal({ reportId, open, onOpenChange, canDraft }: Re
           <DialogTitle className="text-sm">
             {t('analyze.reports.reportN', { id: reportId })}
           </DialogTitle>
-          {canDraft && reportId != null && <CreateStrategyDraft reportId={reportId} onOpen={() => onOpenChange(false)} />}
+          {(canDraft || canAIDraft) && reportId != null && <CreateStrategyDraft key={reportId}
+            reportId={reportId} canDraft={canDraft} canAIDraft={canAIDraft} canUseScanner={canUseScanner} onOpen={() => onOpenChange(false)} />}
           {src && (
             <Button
               size="sm"

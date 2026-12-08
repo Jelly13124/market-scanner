@@ -82,6 +82,7 @@ export function ReportsPanel() {
     }
   };
 
+  const viewedReport = rows.find(r => r.id === viewingId);
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-3 px-3 py-2 border-b">
@@ -185,7 +186,7 @@ export function ReportsPanel() {
         </Table>
       </div>
 
-      <ReportViewerModal reportId={viewingId} canDraft={rows.find(r => r.id === viewingId)?.can_draft_strategy} open={modalOpen} onOpenChange={setModalOpen} />
+      <ReportViewerModal reportId={viewingId} canDraft={viewedReport?.can_draft_strategy} canAIDraft={viewedReport?.can_ai_draft_strategy} canUseScanner={viewedReport?.can_ai_draft_scanner} open={modalOpen} onOpenChange={setModalOpen} />
     </div>
   );
 }

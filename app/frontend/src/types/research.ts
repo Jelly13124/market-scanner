@@ -49,6 +49,8 @@ export interface BacktestSummaryPayload {
 // GET /research/reports — list row
 export interface ResearchReportSummary {
   can_draft_strategy?: boolean;
+  can_ai_draft_strategy?: boolean;
+  can_ai_draft_scanner?: boolean;
   id: number;
   ticker: string;
   scan_date: string;

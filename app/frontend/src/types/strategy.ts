@@ -35,6 +35,15 @@ export interface BacktestConfig {
   full_position_policy?: 'skip' | 'replace_weakest';
 }
 
+export type ReportDraftScope = 'ticker' | 'scanner';
+
+export interface ReportDraftNotes {
+  evidence: {rule: string; quote: string}[];
+  unresolved: string[];
+  acknowledged: boolean;
+  default_stop_loss: boolean;
+}
+
 export interface StrategySpec {
   name: string;
   description: string;
@@ -44,6 +53,7 @@ export interface StrategySpec {
   filters: Record<string, unknown>[];
   sizing: Record<string, unknown>;
   backtest_config: BacktestConfig;
+  report_proposal?: ReportDraftNotes | null;
 }
 
 export interface StrategyResponse {
@@ -67,6 +77,7 @@ export interface StrategyCreateRequest {
 
 export interface StrategyUpdateRequest {
   expected_version?: number;
+  acknowledge_report_gaps?: boolean;
   name?: string;
   description?: string;
   spec_json?: StrategySpec;

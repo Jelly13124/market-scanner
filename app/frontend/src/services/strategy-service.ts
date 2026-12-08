@@ -1,7 +1,7 @@
 // REST wrapper for the Phase 6E /lab/strategies endpoints + /lab/catalog.
 
 import type {
-  Catalog, StrategyCreateRequest, StrategyResponse, StrategyUpdateRequest,
+  Catalog, ReportDraftScope, StrategyCreateRequest, StrategyResponse, StrategyUpdateRequest,
 } from '@/types/strategy';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -40,6 +40,13 @@ export const strategyService = {
   async fromReport(reportId: number): Promise<StrategyResponse> {
     const r = await fetch(`${API_BASE_URL}/lab/reports/${reportId}/strategy-draft`, {method: 'POST'});
     if (!r.ok) throw await _toError(r, 'createStrategyDraft');
+    return r.json();
+  },
+  async fromAIReport(reportId: number, scope: ReportDraftScope): Promise<StrategyResponse> {
+    const r = await fetch(`${API_BASE_URL}/lab/reports/${reportId}/ai-strategy-draft`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({scope}),
+    });
+    if (!r.ok) throw await _toError(r, 'generateAIStrategyDraft');
     return r.json();
   },
   async list(): Promise<StrategyResponse[]> {

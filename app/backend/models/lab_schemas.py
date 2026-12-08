@@ -17,7 +17,12 @@ class StrategyCreateRequest(BaseModel):
     initial_spec_json: dict | None = None
 
 
+class AIReportDraftRequest(BaseModel):
+    scope: Literal["ticker", "scanner"] = "ticker"
+
+
 class StrategyUpdateRequest(BaseModel):
+    acknowledge_report_gaps: bool = False
     expected_version: int | None = Field(default=None, ge=1)
     name: str | None = None
     description: str | None = None

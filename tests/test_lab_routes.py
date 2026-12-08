@@ -398,3 +398,136 @@ def test_unsuitable_report_is_not_offered_for_drafting(client, market, owner, st
         path = f"/lab/reports/{report.id}/strategy-draft"
     assert not client.get("/research/reports", headers=hdrs).json()[0]["can_draft_strategy"]
     assert client.post(path, headers=hdrs).status_code in (404, 422)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+@patch("src.research.llm.get_model")
+def test_ai_report_draft_requires_review_before_running(get_model, client, complete, monkeypatch):
+    from app.backend.database.models import ResearchReport, User
+
+    headers = _auth_header(client)
+    _seed_deepseek_key(client, headers)
+    quote = ("Buy when the close breaks above the previous 20-session closing high."
+             if complete else "Buy on unusually high volume.")
+    gaps = [] if complete else ["Specify a volume multiple and lookback."]
+    proposal = {
+        "combiner": "and",
+        "entries": [{"rule": {"type": "range_breakout", "window": 20, "direction": "bullish"}, "quote": quote}] if complete else [],
+        "stop_loss": {"pct": 0.05, "quote": "Use a 5% stop loss."},
+        "unresolved": gaps,
+    }
+    get_model.return_value.with_structured_output.return_value.invoke.return_value = proposal
+    with next_db(client) as db:
+        report = ResearchReport(
+            user_id=db.query(User).one().id, ticker="ABC", scan_date="2024-03-05",
+            request_json={}, analyze_request_json={"market": "us", "analysis_status": "succeeded"},
+            report_markdown=quote, rendered_html="<p>Research</p>",
+            sections_json={"final_strategy": {"markdown": f"{quote} Use a 5% stop loss.", "skipped": False}},
+        )
+        db.add(report)
+        db.commit()
+        path = f"/lab/reports/{report.id}/ai-strategy-draft"
+
+    response = client.post(path, headers=headers, json={"scope": "ticker"})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    spec = draft["spec_json"]
+    assert spec["report_proposal"]["unresolved"] == gaps
+    snapshot = client.get(f"/screener/universe-snapshots/{draft['universe_snapshot_id']}", headers=headers)
+    assert snapshot.json()["tickers"] == ["ABC"]
+    assert spec["exit"] == [{"type": "stop_loss", "mode": "pct", "value": 0.05}]
+    assert draft["source_scan_result_id"] is None
+    assert client.post(path, headers=headers, json={"scope": "ticker"}).json()["id"] == draft["id"]
+
+    strategy = f"/lab/strategies/{draft['id']}"
+    run = strategy + "/backtest"
+    assert client.get(strategy + "/backtests", headers=headers).json() == []
+    assert client.post(run, headers=headers, json={}).status_code == 409
+    if complete:
+        assert spec["entry"]["signals"][0]["window"] == 20
+        assert spec["report_proposal"]["evidence"][0]["quote"] == quote
+        version = 1
+    else:
+        assert spec["entry"]["signals"] == []
+        assert client.post(run, headers=headers, json={"confirm_version": 1}).status_code == 422
+        spec["entry"]["signals"] = [{"type": "relative_volume", "window": 20, "threshold": 2.0, "direction": "bullish"}]
+        save = {"expected_version": 1, "spec_json": spec}
+        assert client.patch(strategy, headers=headers, json=save).status_code == 422
+        response = client.patch(strategy, headers=headers, json=dict(save, acknowledge_report_gaps=True))
+        assert response.status_code == 200, response.text
+        version = response.json()["version"]
+
+    from datetime import date
+    from types import SimpleNamespace
+
+    from src.storage.daily_prices import calendar
+    from v2.data.models import Price
+
+    def historical_prices(ticker, start_date, end_date):
+        rows = []
+        for session in calendar().sessions_in_range(date.fromisoformat(start_date), date.fromisoformat(end_date)):
+            close = (100 + len(rows) / 10) * (0.9 if session.weekday() == 4 else 1)
+            rows.append(Price(time=session.date().isoformat(), open=close, high=close, low=close, close=close,
+                              adjusted_close=close, volume=400 if session.weekday() == 0 else 100))
+        return rows
+
+    monkeypatch.setattr("v2.data.factory.make_data_client", lambda: SimpleNamespace(get_prices=historical_prices))
+    monkeypatch.setattr("src.tools.api.get_prices", historical_prices)
+    response = client.post(run, headers=headers, json={"confirm_version": version})
+    assert response.status_code == 200, response.text
+    confirmed = response.json()
+    assert confirmed["source_report_id"] == draft["source_report_id"]
+    assert confirmed["source_scan_result_id"] is None
+    assert confirmed["confirmed_version"] == version
+    assert confirmed["universe_size"] == 1
+    assert confirmed["trades_json"] and {trade["ticker"] for trade in confirmed["trades_json"]} == {"ABC"}
+
+
+@patch("src.research.llm.get_model")
+def test_ai_draft_reuses_frozen_scanner_pool_and_flags_unverifiable_rule(get_model, client):
+    from app.backend.database.models import ResearchReport, UniverseSnapshot, User
+
+    headers = _auth_header(client)
+    _seed_deepseek_key(client, headers)
+    excerpt = "Buy above the prior 20-session closing high if volume confirms."
+    get_model.return_value.with_structured_output.return_value.invoke.return_value = {
+        "combiner": "and",
+        "entries": [
+            {"rule": {"type": "range_breakout", "window": 20, "direction": "bullish"}, "quote": excerpt},
+            {"rule": {"type": "relative_volume", "window": 20, "direction": "bullish", "threshold": 2},
+             "quote": "Buy only at twice the 20-day average volume."},
+        ],
+        "stop_loss": None,
+        "unresolved": [],
+    }
+    with next_db(client) as db:
+        user_id = db.query(User).one().id
+        snapshot = UniverseSnapshot(user_id=user_id, origin="scanner", market="US", tickers=["ABC", "XYZ"])
+        db.add(snapshot)
+        db.flush()
+        snapshot_id = snapshot.id
+        report = ResearchReport(
+            user_id=user_id, ticker="ABC", scan_date="2024-03-05", request_json={},
+            report_markdown=excerpt, rendered_html="<p>Research</p>",
+            sections_json={"final_strategy": {"markdown": excerpt}},
+            analyze_request_json={"market": "us", "source_scan_evidence": {
+                "ticker": "ABC", "market": "us", "scan_result_id": 91, "universe_snapshot_id": snapshot_id,
+            }},
+        )
+        db.add(report)
+        db.commit()
+        path = f"/lab/reports/{report.id}/ai-strategy-draft"
+    summary = client.get("/research/reports", headers=headers).json()[0]
+    assert summary["can_ai_draft_strategy"] and summary["can_ai_draft_scanner"]
+    assert not summary["can_draft_strategy"]
+    response = client.post(path, headers=headers, json={"scope": "scanner"})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["universe_snapshot_id"] == snapshot_id
+    assert draft["source_scan_result_id"] == 91
+    spec = draft["spec_json"]
+    assert [rule["type"] for rule in spec["entry"]["signals"]] == ["range_breakout"]
+    assert spec["report_proposal"]["unresolved"]
+    assert spec["report_proposal"]["default_stop_loss"]
+    assert client.post(f"/lab/strategies/{draft['id']}/backtest", headers=headers,
+                       json={"confirm_version": 1}).status_code == 422

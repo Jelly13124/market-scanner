@@ -522,6 +522,7 @@ class Strategy(Base):
     source_scan_result_id = Column(Integer, nullable=True)
     universe_snapshot_id = Column(Integer, ForeignKey("universe_snapshots.id"), nullable=True)
     draft_report_id = Column(Integer, ForeignKey("research_reports.id", ondelete="SET NULL"), unique=True)
+    report_proposal_key = Column(String(60), unique=True)
 
     __table_args__ = (UniqueConstraint("user_id", "name", name="uq_strategy_user_name"),)
 
@@ -535,7 +536,7 @@ class ConfirmedStrategyRevision(Base):
     version = Column(Integer, nullable=False)
     spec_json = Column(JSON, nullable=False)
     source_report_id = Column(Integer, nullable=False)
-    source_scan_result_id = Column(Integer, nullable=False)
+    source_scan_result_id = Column(Integer, nullable=True)
     universe_snapshot_id = Column(Integer, ForeignKey("universe_snapshots.id"), nullable=False)
     confirmed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     __table_args__ = (UniqueConstraint("strategy_id", "version", name="uq_confirmed_strategy_version"),)

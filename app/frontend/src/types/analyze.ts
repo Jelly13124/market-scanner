@@ -70,6 +70,8 @@ export interface VerdictPayload {
 
 export interface AnalyzeReportDetail {
   can_draft_strategy?: boolean;
+  can_ai_draft_strategy?: boolean;
+  can_ai_draft_scanner?: boolean;
   id: number;
   ticker: string;
   scan_date: string;

@@ -102,3 +102,81 @@ test('review a saved Analyze draft, edit it, cancel and explicitly confirm its s
   assert.deepEqual(runs, [{confirm_version: 2}, {confirm_version: 3}]);
   await page.getByText('Backtest history (1)', {exact: true}).waitFor();
 });
+
+test('an AI report draft shows missing conditions and requires a saved review', async t => {
+  const {page, url} = await openTestApp(t);
+  const evidence = 'Buy on unusually high volume.';
+  const draft = {id: 8, version: 1, name: 'AAPL AI draft', source_report_id: 18,
+    universe_snapshot_id: 12, spec_json: {
+      name: 'AAPL AI draft', description: '', universe: {kind: 'snapshot', snapshot_id: 12},
+      entry: {combiner: 'and', signals: []},
+      exit: [{type: 'stop_loss', mode: 'pct', value: 0.05}], filters: [],
+      sizing: {type: 'fixed_pct', pct: 0.05},
+      backtest_config: {start_date: '2022-11-17', end_date: '2025-11-17'},
+      report_proposal: {
+        evidence: [{rule: 'stop_loss', quote: 'Use a 5% stop loss.'}],
+        unresolved: [evidence], acknowledged: false, default_stop_loss: false,
+      },
+    }};
+  let saved;
+  let confirmed;
+  await page.route('**/api/**', route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.slice(4);
+    if (path === '/auth/me') return route.fulfill({json: {id: 1, email: 'test@example.test', is_active: true, is_verified: true}});
+    if (path === '/research/reports') return route.fulfill({json: [
+      {id: 18, ticker: 'AAPL', scan_date: '2025-11-16', can_ai_draft_strategy: true},
+    ]});
+    if (path.endsWith('/html')) return route.fulfill({body: '<p>Analysis</p>'});
+    if (path === '/lab/reports/18/ai-strategy-draft') {
+      assert.deepEqual(req.postDataJSON(), {scope: 'ticker'});
+      return route.fulfill({json: draft});
+    }
+    if (path === '/lab/strategies') return route.fulfill({json: [draft]});
+    if (path === '/lab/strategies/8') {
+      if (req.method() === 'PATCH') {
+        saved = req.postDataJSON();
+        draft.spec_json = saved.spec_json;
+        draft.spec_json.report_proposal.acknowledged = true;
+        draft.version = 2;
+      }
+      return route.fulfill({json: draft});
+    }
+    if (path === '/screener/universe-snapshots/12') return route.fulfill({json: {id: 12, tickers: ['AAPL']}});
+    if (path === '/lab/strategies/8/backtest') {
+      confirmed = req.postDataJSON();
+      return route.fulfill({json: {id: 50, verdict_label: 'insufficient'}});
+    }
+    return route.fulfill({json: []});
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('auth_token', 'test');
+    localStorage.setItem('ai-hedge-fund-tabs', JSON.stringify([{id:'reports', type:'reports', title:'Reports'}]));
+    localStorage.setItem('ai-hedge-fund-active-tab', 'reports');
+  });
+  await page.goto(url);
+  await page.getByRole('cell', {name: 'AAPL'}).click();
+  await page.getByRole('button', {name: 'Generate AI strategy draft'}).click();
+  await page.getByText(evidence, {exact: true}).waitFor();
+  const review = page.getByRole('button', {name: 'Review backtest'});
+  assert.equal(await review.isDisabled(), true);
+  await page.getByRole('checkbox', {name: 'Relative volume', exact: true}).check();
+  const volume = page.getByRole('spinbutton', {name: 'Volume multiple'});
+  assert.equal(await volume.inputValue(), '');
+  await page.getByRole('spinbutton', {name: 'Lookback sessions'}).fill('20');
+  await volume.fill('3');
+  const save = page.getByRole('button', {name: 'Save parameters'});
+  assert.equal(await save.isDisabled(), true);
+  await page.getByRole('checkbox', {name: 'I reviewed the unresolved conditions'}).check();
+  await save.click();
+  await review.click();
+  assert.equal(saved.acknowledge_report_gaps, true);
+  assert.equal(saved.spec_json.entry.signals[0].threshold, 3);
+  assert.equal(confirmed, undefined);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Use a 5% stop loss.', {exact: true}).waitFor();
+  await dialog.getByText('AAPL', {exact: true}).waitFor();
+  await dialog.getByRole('button', {name: 'Confirm and run backtest'}).click();
+  await dialog.waitFor({state: 'hidden'});
+  assert.deepEqual(confirmed, {confirm_version: 2});
+});

@@ -9,7 +9,7 @@ from src.lab.spec.strategy import StrategySpec
 from v2.rules.spec import RuleGroup
 
 
-def draft_inputs(report):
+def scanner_source(report):
     request = report.analyze_request_json or {}
     if request.get("analysis_status") not in (None, "succeeded", "partial"):
         return None
@@ -17,6 +17,13 @@ def draft_inputs(report):
     snapshot_id = source.get("universe_snapshot_id")
     if (source.get("market") != "us" or source.get("ticker") != report.ticker or not isinstance(snapshot_id, int)
             or not isinstance(source.get("scan_result_id"), int)):
+        return None
+    return source
+
+
+def draft_inputs(report):
+    source = scanner_source(report)
+    if source is None:
         return None
     group = ((source.get("detector_config") or {}).get("weights") or {}).get("rule_group")
     try:
@@ -32,13 +39,14 @@ def matches_report_universe(snapshot, ticker):
     return snapshot.origin == "scanner" and snapshot.market.upper() == "US" and ticker in snapshot.tickers
 
 
-def eligible_report_ids(db, reports, user_id):
+def eligible_report_ids(db, reports, user_id, *, require_rules=True):
     """Load only the owner's frozen universes, once for the whole report page."""
     candidates = {}
     for report in reports:
-        inputs = draft_inputs(report)
-        if inputs is not None:
-            candidates[report.id] = (report.ticker, inputs[0]["universe_snapshot_id"])
+        inputs = draft_inputs(report) if require_rules else None
+        source = (inputs[0] if inputs else None) if require_rules else scanner_source(report)
+        if source is not None:
+            candidates[report.id] = (report.ticker, source["universe_snapshot_id"])
     if not candidates:
         return set()
     snapshot_ids = {snapshot_id for _, snapshot_id in candidates.values()}

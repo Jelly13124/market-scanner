@@ -404,6 +404,12 @@ The initial date range covers three years through the report date. The draft pro
 
 For an existing installation, run the PostgreSQL initialization command in step 4 before restarting the backend. Run `npm run test:drafts` in `app/frontend` to exercise the review and confirmation flow in Chrome with test data.
 
+### Translate a report's recommendations into a backtest
+
+Open a completed US **Analyze** report with a **Final Conditional Strategy** and select **Generate AI strategy draft**. The proposal uses the configured research model and your saved provider key. It defaults to testing the report's ticker. If the report has a saved Scanner universe, you can select that frozen pool before generating the draft.
+
+The model translates supported daily entry rules and a percentage stop loss. The Backtest screen shows the supporting excerpts and highlights conditions it could not translate. For example, an unspecified volume multiple needs a value in the rule editor. Review the listed conditions, finish the rules you want to test, and save your parameters. The original proposal remains visible for comparison after edits. Review the current rules, universe, dates, position sizing and costs, then select **Confirm and run backtest**. The rule engine executes that saved version.
+
 ## Roadmap: connect screening, scanning, research, and backtesting
 
 The Screener → Scanner → Analyze path works locally with PostgreSQL. Analyze reports can seed a draft for user-confirmed Backtest execution. Backtest can also import conditions directly from a saved Scanner configuration.

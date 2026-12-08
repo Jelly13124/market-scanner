@@ -281,8 +281,10 @@ export function AnalyzePanel() {
               </AccordionTrigger>
               <AccordionContent className="pb-3">
                 <div className="flex items-center gap-2">
-                  {showLiveDetail && currentDetail?.can_draft_strategy && (
-                    <CreateStrategyDraft reportId={currentDetail.id} />
+                  {showLiveDetail && currentDetail && (
+                    <CreateStrategyDraft key={currentDetail.id} reportId={currentDetail.id}
+                      canDraft={currentDetail.can_draft_strategy} canAIDraft={currentDetail.can_ai_draft_strategy}
+                      canUseScanner={currentDetail.can_ai_draft_scanner} />
                   )}
                   <Button
                     size="sm"

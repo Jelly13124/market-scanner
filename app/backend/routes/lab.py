@@ -37,11 +37,13 @@ from app.backend.auth.dependencies import get_current_user
 from app.backend.database import get_db
 from app.backend.database.models import Backtest, ConfirmedStrategyRevision, Strategy, UniverseSnapshot, User
 from app.backend.repositories.research_repository import ResearchReportRepository
-from app.backend.services.report_strategy_draft import draft_inputs, matches_report_universe, validate_draft_spec
+from app.backend.services.ai_report_strategy import strategy_text, translate_report
+from app.backend.services.report_strategy_draft import draft_inputs, matches_report_universe, scanner_source, validate_draft_spec
 from app.backend.repositories.watchlist_repository import UserWatchlistRepository
 from app.backend.routes.research import _configured_provider_key_name
 from app.backend.services.api_key_service import ApiKeyError, ApiKeyService
 from app.backend.models.lab_schemas import (
+    AIReportDraftRequest,
     BacktestResponse,
     BacktestRunRequest,
     ChatApplyRequest,
@@ -110,6 +112,82 @@ def _validate_strategy_context(spec: dict, db: Session, user_id: int, strategy=N
 
 # ---- Strategy CRUD ----
 
+def _report_backtest_config(scan_date: str) -> dict:
+    as_of = date.fromisoformat(scan_date)
+    start_year = as_of.year - 3
+    start = as_of.replace(year=start_year, day=min(as_of.day, monthrange(start_year, as_of.month)[1]))
+    return BacktestConfig(start_date=start.isoformat(), end_date=(as_of + timedelta(days=1)).isoformat()).model_dump()
+
+
+@router.post("/reports/{report_id}/ai-strategy-draft", response_model=StrategyResponse)
+def create_ai_report_draft(report_id: int, req: AIReportDraftRequest, db: Session = Depends(get_db),
+                           current_user: User = Depends(get_current_user)):
+    report = ResearchReportRepository(db).get_by_id(report_id, user_id=current_user.id)
+    if report is None:
+        raise HTTPException(404, "Report not found")
+    draft_key = f"{report.id}:{req.scope}"
+    drafts = db.query(Strategy).filter_by(user_id=current_user.id, report_proposal_key=draft_key)
+    existing = drafts.first()
+    if existing:
+        return existing
+    evidence_text = strategy_text(report)
+    if not evidence_text:
+        raise HTTPException(422, "A completed US Analyze report with a Final Conditional Strategy is required")
+    source = scanner_source(report)
+    snapshot = None
+    if source:
+        snapshot = db.query(UniverseSnapshot).filter_by(id=source["universe_snapshot_id"], user_id=current_user.id).first()
+        if snapshot is None or not matches_report_universe(snapshot, report.ticker):
+            source, snapshot = None, None
+    if req.scope == "scanner" and snapshot is None:
+        raise HTTPException(422, "No frozen Scanner universe is available for this report")
+
+    keys = ApiKeyService(db, current_user.id)
+    try:
+        if provider_key := _configured_provider_key_name():
+            keys.require_api_key(provider_key)
+    except ApiKeyError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        proposal = translate_report(evidence_text, api_keys=keys.get_api_keys_dict())
+    except Exception as exc:
+        logger.warning("Report-to-strategy model call failed: %s", type(exc).__name__)
+        raise HTTPException(502, "The model could not translate this report. Check your model settings and retry.") from exc
+
+    if req.scope == "ticker":
+        snapshot = UniverseSnapshot(user_id=current_user.id, origin="analyze", market="US", tickers=[report.ticker],
+                                    source_snapshot_id=snapshot.id if snapshot else None)
+        db.add(snapshot)
+        db.flush()
+    name = f"{report.ticker} AI draft #{report.id} ({req.scope})"
+    spec = _scaffold_spec(name)
+    evidence = [{"rule": item.rule.type, "quote": item.quote} for item in proposal.entries]
+    if stop := proposal.stop_loss:
+        spec["exit"] = [{"type": "stop_loss", "mode": "pct", "value": stop.pct}]
+        evidence.append({"rule": "stop_loss", "quote": stop.quote})
+    spec.update(
+        description=f"AI proposal from Analyze report #{report.id}.",
+        universe={"kind": "snapshot", "snapshot_id": snapshot.id},
+        entry={"combiner": proposal.combiner, "signals": [item.rule.model_dump() for item in proposal.entries]},
+        backtest_config=_report_backtest_config(report.scan_date),
+        report_proposal={"evidence": evidence, "unresolved": proposal.unresolved, "acknowledged": False,
+                         "default_stop_loss": stop is None},
+    )
+    strategy = Strategy(user_id=current_user.id, name=name, description=spec["description"], spec_json=spec,
+                        source_report_id=report.id, universe_snapshot_id=snapshot.id, report_proposal_key=draft_key,
+                        source_scan_result_id=source["scan_result_id"] if source else None)
+    db.add(strategy)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = drafts.first()
+        if existing:
+            return existing
+        raise HTTPException(409, f"Strategy named {name!r} already exists")
+    return strategy
+
+
 @router.post("/reports/{report_id}/strategy-draft", response_model=StrategyResponse)
 def create_report_draft(report_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     report = ResearchReportRepository(db).get_by_id(report_id, user_id=current_user.id)
@@ -132,11 +210,7 @@ def create_report_draft(report_id: int, db: Session = Depends(get_db), current_u
     spec = _scaffold_spec(name)
     spec.update(description=f"Scanner entry rules from Analyze report #{report.id}.",
                 entry=rules.model_dump(), universe={"kind": "snapshot", "snapshot_id": snapshot.id})
-    as_of = date.fromisoformat(report.scan_date)
-    start_year = as_of.year - 3
-    start = as_of.replace(year=start_year, day=min(as_of.day, monthrange(start_year, as_of.month)[1]))
-    spec["backtest_config"] = BacktestConfig(start_date=start.isoformat(),
-                                            end_date=(as_of + timedelta(days=1)).isoformat()).model_dump()
+    spec["backtest_config"] = _report_backtest_config(report.scan_date)
     strategy = Strategy(user_id=current_user.id, name=name, spec_json=spec, description=spec["description"],
                         draft_report_id=report.id, source_report_id=report.id,
                         source_scan_result_id=source["scan_result_id"], universe_snapshot_id=snapshot.id)
@@ -214,7 +288,14 @@ def update_strategy(
             StrategySpec.model_validate(req.spec_json)
         except Exception as e:
             raise HTTPException(422, f"Invalid spec_json: {e}")
-        spec = _validate_strategy_context(req.spec_json, db, current_user.id, s)
+        draft_spec = dict(req.spec_json)
+        if s.report_proposal_key:
+            notes = dict(s.spec_json["report_proposal"])
+            if notes["unresolved"] and not (notes["acknowledged"] or req.acknowledge_report_gaps):
+                raise HTTPException(422, "Review the unresolved report conditions before saving")
+            notes["acknowledged"] = notes["acknowledged"] or req.acknowledge_report_gaps
+            draft_spec["report_proposal"] = notes
+        spec = _validate_strategy_context(draft_spec, db, current_user.id, s)
         try:
             s = repo.update_spec(strategy_id, user_id=current_user.id, spec_json=spec,
                                  description=req.description, expected_version=req.expected_version)
@@ -400,6 +481,13 @@ def trigger_backtest(
     strategy = StrategyRepository(db).get(strategy_id, user_id=current_user.id)
     if strategy is None:
         raise HTTPException(404, f"Strategy {strategy_id} not found")
+    if strategy.source_report_id is not None:
+        if req.confirm_version is None or req.confirm_version != strategy.version:
+            raise HTTPException(409, "Confirm the current draft version before running")
+        if strategy.report_proposal_key:
+            notes = strategy.spec_json["report_proposal"]
+            if not strategy.spec_json["entry"]["signals"] or (notes["unresolved"] and not notes["acknowledged"]):
+                raise HTTPException(422, "Complete the entry rules and review unresolved report conditions first")
     try:
         spec = StrategySpec.model_validate(strategy.spec_json)
     except Exception as e:
@@ -410,8 +498,6 @@ def trigger_backtest(
     if strategy.source_report_id is not None:
         # Serialize confirmation and edits using a conditional write. This also
         # works on SQLite where SELECT FOR UPDATE is silently ignored.
-        if req.confirm_version is None or req.confirm_version != strategy.version:
-            raise HTTPException(409, "Confirm the current draft version before running")
         locked = db.query(Strategy).filter_by(id=strategy_id, user_id=current_user.id,
                                               version=req.confirm_version).update(
             {Strategy.version: Strategy.version, Strategy.updated_at: Strategy.updated_at},

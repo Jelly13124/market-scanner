@@ -4,8 +4,9 @@ import { ruleNames, defaultCondition, type DailyRuleGroup, type RuleName, type S
 const selectStyle = 'w-full rounded border bg-background px-2 py-1.5';
 const directions: SignalDirection[] = ['bullish', 'bearish', 'neutral', 'any'];
 
-export function DailyRuleEditor({group, onChange}: {
+export function DailyRuleEditor({group, onChange, blankNewRules = false}: {
   group: DailyRuleGroup;
+  blankNewRules?: boolean;
   onChange: (group: DailyRuleGroup) => void;
 }) {
   const { t } = useTranslation();
@@ -27,7 +28,9 @@ export function DailyRuleEditor({group, onChange}: {
         <legend className="sr-only">{t(`dailyRules.${type}`)}</legend>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={!!rule} onChange={e => {
-            const signals = e.target.checked ? [...group.signals, defaultCondition(type)] : group.signals.filter(s => s.type !== type);
+            const condition = defaultCondition(type);
+            const newRule = blankNewRules ? {...condition, window: 0, threshold: undefined} : condition;
+            const signals = e.target.checked ? [...group.signals, newRule] : group.signals.filter(s => s.type !== type);
             onChange({...group, signals});
           }} />{t(`dailyRules.${type}`)}
         </label>

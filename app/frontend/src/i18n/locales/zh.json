@@ -784,6 +784,17 @@
     }
   },
   "draft": {
+    "createAI": "生成 AI 策略草稿",
+    "generating": "正在生成草稿…",
+    "aiScope": "AI 草稿股票池",
+    "aiTicker": "仅报告标的",
+    "aiScanner": "Scanner 冻结股票池",
+    "reportSource": "Analyze 报告 #{{report}}",
+    "aiEvidence": "AI 原始提案与报告摘录",
+    "defaultStop": "初始的 5% 止损是模拟默认值，可在参数设置中调整。",
+    "unresolved": "待确认的条件",
+    "acknowledge": "我已核对待确认的条件",
+    "aiEngine": "本次历史模拟按整股和下一次开盘价撮合，请核对冻结的股票池和模拟参数。",
     "create": "创建策略草稿",
     "review": "核对回测参数",
     "confirm": "确认并运行回测",
